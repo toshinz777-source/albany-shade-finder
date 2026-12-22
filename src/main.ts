@@ -4,7 +4,7 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import './style.css';
 import * as SunCalc from 'suncalc';
-import { CENTER, RADIUS_M, toNZTM, toLngLat, nzToDate, nowNZ, fmtMin, sheetsFor } from './nz';
+import { AREAS, DEFAULT_AREA, RADIUS_M, toNZTM, toLngLat, nzToDate, nowNZ, fmtMin, sheetsFor } from './nz';
 
 type BBox = [number, number, number, number];
 
@@ -24,21 +24,25 @@ const MIN_ZOOM_SHADE = 15;
 const PAD_M = 160; // 画面外から伸びてくる影のための余白
 const MAX_PIXELS = 2_000_000;
 let retryCount = 0;
-const [CX, CY] = toNZTM(...CENTER);
+
+// ---------- 地域 ----------
+function savedArea() {
+  try { return AREAS[localStorage.getItem('area') ?? ''] ?? AREAS[DEFAULT_AREA]; } catch { return AREAS[DEFAULT_AREA]; }
+}
+let area = savedArea();
+let [CX, CY] = toNZTM(...area.center);
+
 
 // ---------- 地図 ----------
 maplibregl.setWorkerUrl(new URL(maplibreWorkerUrl, location.href).href);
 const map: MLMap = new maplibregl.Map({
   container: 'map',
   style: 'https://tiles.openfreemap.org/styles/liberty',
-  center: CENTER,
+  center: area.center,
   zoom: 16.3,
   minZoom: 11,
   maxZoom: 19.5,
-  maxBounds: [
-    [174.52, -36.88],
-    [174.9, -36.57],
-  ],
+  maxBounds: area.maxBounds,
   pitchWithRotate: false,
   dragRotate: false,
   attributionControl: { compact: true },
@@ -65,14 +69,17 @@ function circlePolygon() {
   return pts;
 }
 
+const circleFeature = (): GeoJSON.Feature => ({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: circlePolygon() } });
+
 const EMPTY_IMG =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 
+const TINY_AT = area.center;
 const TINY: [[number, number], [number, number], [number, number], [number, number]] = [
-  [CENTER[0], CENTER[1] + 1e-5],
-  [CENTER[0] + 1e-5, CENTER[1] + 1e-5],
-  [CENTER[0] + 1e-5, CENTER[1]],
-  [CENTER[0], CENTER[1]],
+  [TINY_AT[0], TINY_AT[1] + 1e-5],
+  [TINY_AT[0] + 1e-5, TINY_AT[1] + 1e-5],
+  [TINY_AT[0] + 1e-5, TINY_AT[1]],
+  [TINY_AT[0], TINY_AT[1]],
 ];
 
 map.on('load', () => {
@@ -110,10 +117,7 @@ map.on('load', () => {
     paint: { 'text-color': '#7a3d00', 'text-halo-color': '#fff', 'text-halo-width': 1.5 },
   });
 
-  map.addSource('area', {
-    type: 'geojson',
-    data: { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: circlePolygon() } },
-  });
+  map.addSource('area', { type: 'geojson', data: circleFeature() });
   map.addLayer({ id: 'area', type: 'line', source: 'area', paint: { 'line-color': '#1546e6', 'line-width': 2, 'line-dasharray': [3, 2], 'line-opacity': 0.7 } });
 
   map.on('click', 'lots-line', (e) => openLots());
@@ -137,8 +141,8 @@ function currentDate() {
 const DIRS = ['北', '北東', '東', '南東', '南', '南西', '西', '北西'];
 function sunInfo() {
   const d = currentDate();
-  const p = SunCalc.getPosition(d, CENTER[1], CENTER[0]);
-  const t = SunCalc.getTimes(d, CENTER[1], CENTER[0]);
+  const p = SunCalc.getPosition(d, area.center[1], area.center[0]);
+  const t = SunCalc.getTimes(d, area.center[1], area.center[0]);
   // SunCalc 2.x は度単位・方位は北から時計回り
   const azN = ((p.azimuth % 360) + 360) % 360;
   return { p, t, azN, alt: p.altitude };
@@ -175,6 +179,7 @@ let lastLots: LotStat[] = [];
 interface LotStat { id: string; area: number; solid: number; tree: number; nodata: number }
 
 let regionTimer = 0;
+let waitingIdle = false;
 function scheduleRegion() {
   clearTimeout(regionTimer);
   regionTimer = window.setTimeout(updateRegion, 350);
@@ -192,7 +197,11 @@ function viewBoxNZTM(): BBox {
 }
 
 function updateRegion() {
-  if (!map.isStyleLoaded()) return;
+  if (!map.isStyleLoaded()) {
+    // 地図の読み込みが終わってから計算する（建物・道路の形も地図データから取るため）
+    if (!waitingIdle) { waitingIdle = true; map.once('idle', () => { waitingIdle = false; scheduleRegion(); }); }
+    return;
+  }
   const z = map.getZoom();
   if (z < MIN_ZOOM_SHADE) {
     hideShade();
@@ -203,7 +212,7 @@ function updateRegion() {
   const vc = [(v[0] + v[2]) / 2, (v[1] + v[3]) / 2];
   if (Math.hypot(vc[0] - CX, vc[1] - CY) > RADIUS_M + 500) {
     hideShade();
-    setStatus('対象エリア（Westfield Albanyから半径10km）の外です。点線の円の中へ戻ってください。', 'warn');
+    setStatus(`対象エリア（${area.centerName}から半径10km）の外です。点線の円の中へ戻ってください。`, 'warn');
     return;
   }
   // すでに読み込んだ範囲に収まっていれば再読み込みしない
@@ -236,7 +245,7 @@ function updateRegion() {
     return;
   }
   setStatus(`高さデータ（LINZ LiDAR ${res}m）を読み込み中…${res > 1 ? '（さらに拡大すると1mの詳細表示）' : ''}`);
-  worker.postMessage({ type: 'load', id, bbox, res, pad: PAD_M, buildings: collectBuildings(bbox), lots: [] });
+  worker.postMessage({ type: 'load', id, bbox, res, pad: PAD_M, buildings: collectBuildings(bbox), roads: area.emphasizeRoads ? collectRoads(bbox) : [], lots: [] });
   fetchLots(id, bbox, inner);
 }
 
@@ -262,6 +271,29 @@ function collectBuildings(bbox: BBox) {
       const xs = r0.map((p) => p[0]), ys = r0.map((p) => p[1]);
       if (Math.max(...xs) < bbox[0] || Math.min(...xs) > bbox[2] || Math.max(...ys) < bbox[1] || Math.min(...ys) > bbox[3]) continue;
       out.push(rings);
+    }
+  }
+  return out;
+}
+
+// 道路・歩道の線を集める（half = 中心線から片側の幅の目安 m。車道は両脇の歩道を含む）
+const ROAD_HALF: Record<string, number> = { motorway: 14, trunk: 13, primary: 12, secondary: 11, tertiary: 10, minor: 9, service: 4, track: 3, path: 2 };
+function collectRoads(bbox: BBox) {
+  const out: { half: number; line: [number, number][] }[] = [];
+  let feats: GeoJSON.Feature[] = [];
+  try {
+    feats = map.querySourceFeatures('openmaptiles', { sourceLayer: 'transportation' });
+  } catch { /* ignore */ }
+  for (const f of feats) {
+    const half = ROAD_HALF[String(f.properties?.class)];
+    if (!half || f.properties?.brunnel === 'tunnel') continue; // 鉄道・航路・トンネルは除く
+    const g = f.geometry;
+    const lines = g.type === 'LineString' ? [g.coordinates] : g.type === 'MultiLineString' ? g.coordinates : [];
+    for (const l of lines) {
+      const line = l.map(([lng, lat]) => toNZTM(lng, lat));
+      const xs = line.map((p) => p[0]), ys = line.map((p) => p[1]);
+      if (Math.max(...xs) + half < bbox[0] || Math.min(...xs) - half > bbox[2] || Math.max(...ys) + half < bbox[1] || Math.min(...ys) - half > bbox[3]) continue;
+      out.push({ half, line });
     }
   }
   return out;
@@ -303,6 +335,7 @@ async function fetchLots(id: number, bbox: BBox, inner: BBox) {
     requestShade();
   } catch (e) {
     console.warn('Overpass', e);
+    if (id !== regionSeq) return;
     lotFeatures = [];
     renderLotList(true);
   }
@@ -355,6 +388,7 @@ worker.onmessage = async (e) => {
     canvas.height = m.h;
     canvas.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(m.rgba), m.w, m.h), 0, 0);
     const blob: Blob = await new Promise((r) => canvas.toBlob((b) => r(b!), 'image/png'));
+    if (!region || m.id !== region.id) return; // 変換中に地域や範囲が変わった
     const url = URL.createObjectURL(blob);
     const [x0, y0, x1, y1] = m.bbox as BBox;
     (map.getSource('shade') as ImageSource).updateImage({
@@ -411,6 +445,40 @@ function openLots() { $('help').classList.add('hidden'); $('lots').classList.rem
 $('btnLots').addEventListener('click', openLots);
 $('btnHelp').addEventListener('click', () => { $('lots').classList.add('hidden'); $('help').classList.remove('hidden'); });
 document.querySelectorAll<HTMLButtonElement>('[data-close]').forEach((b) => b.addEventListener('click', () => $(b.dataset.close!).classList.add('hidden')));
+
+// ---------- 地域の切り替え ----------
+function updateAreaUI() {
+  document.title = area.title;
+  $('roadNote').hidden = !area.emphasizeRoads;
+  document.querySelectorAll<HTMLButtonElement>('[data-area]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.area === area.id)));
+}
+function switchArea(id: string) {
+  const next = AREAS[id];
+  if (!next || next === area) return;
+  area = next;
+  [CX, CY] = toNZTM(...area.center);
+  try { localStorage.setItem('area', id); } catch { /* ignore */ }
+  // 前の地域の計算結果・駐車場を消す（日付と時刻はそのまま）
+  region = null;
+  regionSeq++;
+  retryCount = 0;
+  lotFeatures = [];
+  lastLots = [];
+  $('lotCount').textContent = '';
+  $('lotList').innerHTML = '<p class="muted">ズーム15以上で駐車場を探します。</p>';
+  $('lots').classList.add('hidden');
+  hideShade();
+  (map.getSource('lots') as GeoJSONSource | undefined)?.setData({ type: 'FeatureCollection', features: [] });
+  (map.getSource('area') as GeoJSONSource | undefined)?.setData(circleFeature());
+  updateAreaUI();
+  updateTimeUI();
+  setStatus('地図を読み込み中…');
+  map.setMaxBounds(null);
+  map.jumpTo({ center: area.center, zoom: 16.3 });
+  map.setMaxBounds(area.maxBounds);
+}
+document.querySelectorAll<HTMLButtonElement>('[data-area]').forEach((b) => b.addEventListener('click', () => switchArea(b.dataset.area!)));
+updateAreaUI();
 
 // 初回だけ説明を表示
 try {

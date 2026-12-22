@@ -11,8 +11,35 @@ export const toNZTM = (lng: number, lat: number): [number, number] =>
 export const toLngLat = (x: number, y: number): [number, number] =>
   proj4('EPSG:2193', 'EPSG:4326', [x, y]) as [number, number];
 
-// Westfield Albany（中心）
-export const CENTER: [number, number] = [174.7066, -36.7283];
+// 対象地域（ここに追加すると画面上の切り替えに使える）
+export interface Area {
+  id: string;
+  title: string; // ブラウザのタブに出す名前
+  center: [number, number];
+  centerName: string;
+  maxBounds: [[number, number], [number, number]];
+  /** 道路・歩道・駐車場を濃く、それ以外を薄く表示する */
+  emphasizeRoads: boolean;
+}
+export const AREAS: Record<string, Area> = {
+  albany: {
+    id: 'albany',
+    title: 'Albany 日陰ファインダー',
+    center: [174.7066, -36.7283], // Westfield Albany
+    centerName: 'Westfield Albany',
+    maxBounds: [[174.52, -36.88], [174.9, -36.57]],
+    emphasizeRoads: false,
+  },
+  warkworth: {
+    id: 'warkworth',
+    title: 'Warkworth 日陰ファインダー',
+    center: [174.664, -36.399], // Warkworth 中心部（Neville Street 付近）
+    centerName: 'Warkworth中心部',
+    maxBounds: [[174.47, -36.55], [174.86, -36.24]],
+    emphasizeRoads: true,
+  },
+};
+export const DEFAULT_AREA = 'albany';
 export const RADIUS_M = 10000;
 
 // LINZ 全国 1m DSM / DEM（Topo50 1:50k シート単位の Cloud Optimised GeoTIFF）

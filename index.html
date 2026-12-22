@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#1546e6" />
-    <meta name="description" content="Albany周辺で車を日陰に停められる場所を、日時を指定して予測するアプリ" />
+    <meta name="description" content="Albany・Warkworth周辺で車を日陰に停められる場所を、日時を指定して予測するアプリ" />
     <link rel="icon" href="./icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="./icon-192.png" />
     <title>Albany 日陰ファインダー</title>
@@ -13,7 +13,13 @@
     <div id="map"></div>
 
     <header id="top">
-      <div class="title">🌳 Albany 日陰ファインダー</div>
+      <div class="titleRow">
+        <div class="title">🌳 日陰ファインダー</div>
+        <div id="areas" role="group" aria-label="地域">
+          <button data-area="albany" aria-pressed="true">North Shore</button>
+          <button data-area="warkworth" aria-pressed="false">Warkworth</button>
+        </div>
+      </div>
       <div id="status">地図を読み込み中…</div>
     </header>
 
@@ -37,6 +43,7 @@
         <span><i style="background: rgba(70, 170, 255, 0.5)"></i>樹木の影（予測）</span>
         <span><i style="background: rgba(0, 150, 110, 0.45)"></i>木の下（予測）</span>
         <span><i class="hatch"></i>データなし</span>
+        <span id="roadNote" hidden>道路・歩道を濃く表示／影はすべて推定</span>
       </div>
     </section>
 
@@ -54,10 +61,12 @@
         <button class="close" data-close="help">✕</button>
       </div>
       <div class="helpBody">
+        <p><b>地域</b>：画面上部の「North Shore」「Warkworth」で切り替えます。選んだ地域は次回も表示します。</p>
         <p><b>使い方</b>：地図を拡大（ズーム15以上）すると、表示している範囲だけ日陰を計算します。下のスライダーで時刻、日付欄で日にちを変えると影が動きます。右下の◎で現在地を表示します。🅿️で表示範囲の駐車場を日陰の多い順に並べます。</p>
         <p><b>計算方法</b>：LINZ（Toitū Te Whenua）が公開している航空LiDAR測量の1m DSM（建物・樹木を含む高さ）と1m DEM（地面の高さ）を使い、SunCalcで求めた太陽の方向へ各地点から光線を伸ばして、さえぎる物があるかを調べています。車の高さ約1mの位置で判定しています。</p>
         <p><b>「予測」の部分</b>：樹木の枝葉のすき間や季節による葉の量は測れないため、樹木の影と木の下は「予測」として薄い色で表示しています。実際は木漏れ日がある場合があります。建物かどうかはOpenStreetMapの建物データで判定しています。</p>
-        <p><b>注意</b>：測量時点（地域により2016〜2024年頃）以降に建った・取り壊された建物や、切られた・育った木は反映されません。灰色の斜線は測量データがない場所で、影を表示していません。対象エリアはWestfield Albanyから半径10km（点線の円）です。</p>
+        <p><b>Warkworthの道路・歩道</b>：OpenStreetMapの道路の中心線から、種類ごとの幅の目安をとって濃く表示しています。道路脇の歩道はその幅に含めているため、実際の幅とは少しずれます。橋やトンネルの影は正確でない場合があります。</p>
+        <p><b>注意</b>：測量時点（地域により2016〜2024年頃）以降に建った・取り壊された建物や、切られた・育った木は反映されません。灰色の斜線は測量データがない場所で、影を表示していません。対象エリアはWestfield AlbanyまたはWarkworth中心部から半径10km（点線の円）です。Warkworth中心部の測量は2024年6〜11月です。</p>
         <p class="muted">標高データ: LINZ NZ Elevation（CC BY 4.0）／地図: OpenFreeMap, © OpenMapTiles, © OpenStreetMap contributors／駐車場: OpenStreetMap（Overpass API）</p>
       </div>
     </section>

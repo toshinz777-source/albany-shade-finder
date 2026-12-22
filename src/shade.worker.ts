@@ -17,6 +17,7 @@ interface Region {
   valid: Uint8Array;
   building: Uint8Array;
   maxH: number;
+  road: Uint8Array | null; // 道路・歩道（強調表示する地域のみ）
   lots: { id: string; pixels: Int32Array }[];
 }
 
@@ -110,6 +111,25 @@ function fillPolygon(rings: [number, number][][], W: number, H: number, cb: (i: 
   }
 }
 
+// 線を片側 half の幅で塗る（ピクセル単位）
+function fillLine(line: [number, number][], half: number, W: number, H: number, out: Uint8Array) {
+  const h2 = half * half;
+  for (let k = 0; k + 1 < line.length; k++) {
+    const [ax, ay] = line[k], [bx, by] = line[k + 1];
+    const vx = bx - ax, vy = by - ay, len2 = vx * vx + vy * vy || 1e-9;
+    const x0 = Math.max(0, Math.floor(Math.min(ax, bx) - half)), x1 = Math.min(W - 1, Math.ceil(Math.max(ax, bx) + half));
+    const y0 = Math.max(0, Math.floor(Math.min(ay, by) - half)), y1 = Math.min(H - 1, Math.ceil(Math.max(ay, by) + half));
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
+        const px = x + 0.5 - ax, py = y + 0.5 - ay;
+        const t = Math.max(0, Math.min(1, (px * vx + py * vy) / len2));
+        const ex = px - t * vx, ey = py - t * vy;
+        if (ex * ex + ey * ey <= h2) out[y * W + x] = 1;
+      }
+    }
+  }
+}
+
 let region: Region | null = null;
 let latestLoad = 0;
 const pendingLots = new Map<number, { id: string; rings: Ring[] }[]>();
@@ -142,8 +162,11 @@ self.onmessage = async (e: MessageEvent) => {
       const building = new Uint8Array(W * H);
       const toPx = (r: Ring) => r.map(([x, y]) => [(x - bbox[0]) / res, (bbox[3] - y) / res] as [number, number]);
       for (const poly of m.buildings as Ring[][]) fillPolygon(poly.map(toPx), W, H, (i) => (building[i] = 1));
+      const roads = m.roads as { half: number; line: Ring }[];
+      const road = roads.length ? new Uint8Array(W * H) : null;
+      if (road) for (const r of roads) fillLine(toPx(r.line), Math.max(r.half / res, 1), W, H, road);
       const p = Math.round(pad / res);
-      region = { id, bbox, res, W, H, dsm, dem, valid, building, maxH, lots: [], inner: [p, p, W - p, H - p] };
+      region = { id, bbox, res, W, H, dsm, dem, valid, building, maxH, road, lots: [], inner: [p, p, W - p, H - p] };
       setLots(pendingLots.get(id) ?? []);
       pendingLots.clear();
       postMessage({ type: 'loaded', id, W, H, nodata: 1 - nValid / (W * H) });
@@ -223,6 +246,12 @@ function computeShade(R: Region, azimuth: number, altitude: number, seq: number)
     [ROOF]: [0, 0, 0, 0],
     [NODATA_C]: [120, 120, 120, 120],
   };
+  // 道路・歩道・駐車場だけ濃く、それ以外は薄く（道路データがない範囲は全体を通常の濃さで表示）
+  let strong: Uint8Array | null = null;
+  if (R.road) {
+    strong = R.road.slice();
+    for (const l of R.lots) for (const i of l.pixels) strong[i] = 1;
+  }
   let nodataCount = 0;
   for (let o = 0; o < cls.length; o++) {
     const c = COLORS[cls[o]];
@@ -232,7 +261,9 @@ function computeShade(R: Region, azimuth: number, altitude: number, seq: number)
       const xx = o % w, yy = (o / w) | 0;
       if (((xx + yy) >> 2) % 2) { rgba[o * 4 + 3] = 40; rgba[o * 4] = rgba[o * 4 + 1] = rgba[o * 4 + 2] = 90; continue; }
     }
-    rgba[o * 4] = c[0]; rgba[o * 4 + 1] = c[1]; rgba[o * 4 + 2] = c[2]; rgba[o * 4 + 3] = c[3];
+    rgba[o * 4] = c[0]; rgba[o * 4 + 1] = c[1]; rgba[o * 4 + 2] = c[2]; 
+    const dim = strong && cls[o] !== NODATA_C && !strong[(y0 + ((o / w) | 0)) * W + x0 + (o % w)];
+    rgba[o * 4 + 3] = dim ? c[3] * 0.4 : c[3];
   }
 
   // 駐車場ごとの日陰率
